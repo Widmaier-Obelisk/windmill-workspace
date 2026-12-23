@@ -10,6 +10,7 @@ includes:
   - "f/demos/**"
   - "f/pipelines/letterboxd_ingest/**"
   - "f/pipelines/finance_pipeline/**"
+  - "f/pipelines/personal_assistant_calendar/**"
 
 # Additional glob patterns merged with includes (useful in workspace overrides)
 # extraIncludes: []
