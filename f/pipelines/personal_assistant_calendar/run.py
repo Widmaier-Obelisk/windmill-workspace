@@ -1,0 +1,116 @@
+# requirements:
+# wmill
+
+"""Windmill job: refresh the dashboard's seven-day Outlook snapshot hourly."""
+import json
+import os
+import uuid
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from urllib.parse import quote, urlsplit
+from urllib.request import Request, urlopen
+from zoneinfo import ZoneInfo
+
+import wmill
+
+TZ = ZoneInfo("America/New_York")
+OUTPUT = Path("/data/personal-assistant/calendar.json")
+
+
+def fetch_day(day: date, published_url: str) -> dict:
+    parts = [part for part in urlsplit(published_url).path.split("/") if part]
+    if len(parts) < 3:
+        raise RuntimeError("Calendar URL is invalid.")
+    calendar_id = "/".join(parts[-3:-1])
+    base_url = f"https://outlook.cloud.microsoft/owa/published/{calendar_id}/service.svc"
+    session_id = str(uuid.uuid4())
+
+    def call(action: str, body: dict | None = None, index: int = 0) -> dict:
+        payload = {
+            "__type": f"{action}JsonRequest:#Exchange",
+            "Header": {
+                "__type": "JsonRequestHeaders:#Exchange",
+                "RequestServerVersion": "V2018_01_08",
+                "TimeZoneContext": {
+                    "__type": "TimeZoneContext:#Exchange",
+                    "TimeZoneDefinition": {
+                        "__type": "TimeZoneDefinitionType:#Exchange",
+                        "Id": "Eastern Standard Time",
+                    },
+                },
+            },
+        }
+        if body:
+            payload["Body"] = body
+        request = Request(
+            f"{base_url}?action={action}&app=PublishedCalendar&n={index}", data=b"", method="POST",
+            headers={
+                "Content-Type": "application/json; charset=utf-8", "Accept": "application/json",
+                "Action": action, "Origin": "https://outlook.cloud.microsoft",
+                "X-Req-Source": "PublishedCalendar", "X-OWA-SessionId": session_id,
+                "X-OWA-ActionSource": action, "X-OWA-Canary": "X-OWA-CANARY_cookie_is_null_or_empty",
+                "X-OWA-UrlPostData": quote(json.dumps(payload)),
+            },
+        )
+        try:
+            with urlopen(request, timeout=15) as response:
+                return json.load(response)
+        except Exception:
+            # Provider errors can include the published URL; never forward them to Windmill logs.
+            raise RuntimeError("Outlook calendar request failed.") from None
+
+    try:
+        session = call("GetAnonymousCalendarSessionData")
+        folder_id = session["Body"]["CalendarFolder"]["FolderId"]["Id"]
+        response = call("FindItem", {
+            "__type": "FindItemRequest:#Exchange",
+            "ParentFolderIds": [{"__type": "FolderId:#Exchange", "Id": folder_id}],
+            "ItemShape": {"__type": "ItemResponseShape:#Exchange", "BaseShape": "IdOnly"},
+            "Traversal": "Shallow",
+            "Paging": {"__type": "CalendarPageView:#Exchange",
+                       "StartDate": f"{day.isoformat()}T00:00:00.000",
+                       "EndDate": f"{day.isoformat()}T23:59:59.999"},
+        }, index=2)
+        root = response["Body"]["ResponseMessages"]["Items"][0]["RootFolder"]
+        if not root["IncludesLastItemInRange"]:
+            raise RuntimeError(f"Incomplete calendar response for {day}.")
+        events = []
+        for event in root["Items"] or []:
+            status = event["FreeBusyType"]
+            if status == "Free":
+                continue
+            start = datetime.fromisoformat(event["Start"].replace("Z", "+00:00")).astimezone(TZ)
+            end = datetime.fromisoformat(event["End"].replace("Z", "+00:00")).astimezone(TZ)
+            if start.date() > day or end <= datetime.combine(day, datetime.min.time(), TZ):
+                continue
+            events.append({"status": status, "start": start.isoformat(), "end": end.isoformat()})
+        events.sort(key=lambda item: item["start"])
+        return {"date": day.isoformat(), "events": events}
+    except RuntimeError:
+        raise
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise RuntimeError(f"Invalid calendar response for {day}.") from None
+
+
+def main():
+    published_url = wmill.get_variable("f/infrastructure/outlook_ics_url")
+    if not published_url:
+        raise RuntimeError("Create the secret Windmill variable f/infrastructure/outlook_ics_url.")
+    if not OUTPUT.parent.is_dir() or not os.access(OUTPUT.parent, os.W_OK):
+        raise RuntimeError("Windmill cannot write the personal-assistant data mount.")
+
+    today = datetime.now(TZ).date()
+    days = [fetch_day(today + timedelta(days=offset), published_url) for offset in range(7)]
+    snapshot = {"version": 1, "example": False, "timezone": str(TZ),
+                "generated_at": datetime.now(timezone.utc).isoformat(), "days": days}
+    temporary = OUTPUT.with_suffix(".json.tmp")
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(snapshot, stream, indent=2)
+            stream.write("\n")
+        os.replace(temporary, OUTPUT)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+    return {"status": "refreshed", "days": len(days), "generated_at": snapshot["generated_at"]}
