@@ -1,0 +1,7 @@
+summary: Refresh personal-assistant calendar hourly
+script_path: f/pipelines/personal_assistant_calendar/run
+is_flow: false
+args: {}
+schedule: "0 0 * * * *"
+timezone: America/New_York
+enabled: true

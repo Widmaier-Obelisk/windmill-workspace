@@ -1,0 +1,9 @@
+summary: Refresh personal-assistant calendar snapshot
+description: Fetch seven days of Outlook busy intervals and atomically write the shared dashboard calendar file.
+lock: '!inline f/pipelines/personal_assistant_calendar/run.script.lock'
+kind: script
+schema:
+  $schema: https://json-schema.org/draft/2020-12/schema
+  type: object
+  properties: {}
+  required: []
