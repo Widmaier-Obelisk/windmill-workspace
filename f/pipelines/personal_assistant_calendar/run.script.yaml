@@ -1,5 +1,5 @@
 summary: Refresh personal-assistant calendar snapshot
-description: Fetch seven days of Outlook busy intervals and submit them to the approved dashboard over HTTPS.
+description: Fetch seven days of Outlook busy intervals and submit them to the dashboard over its dedicated Docker network.
 lock: '!inline f/pipelines/personal_assistant_calendar/run.script.lock'
 kind: script
 schema:
@@ -7,4 +7,5 @@ schema:
   type: object
   properties: {}
   required: []
+
 
