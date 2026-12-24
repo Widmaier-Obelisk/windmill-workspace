@@ -57,8 +57,17 @@ def fetch_day(day: date, published_url: str) -> dict:
             with urlopen(request, timeout=15) as response:
                 return json.load(response)
         except HTTPError as error:
-            # Never log the URL or response body: the publication token is sensitive.
-            raise RuntimeError(f"Outlook {action} failed (HTTP {error.code}).") from None
+            # Classify only known markers. Never log the URL, headers or body.
+            try:
+                body_sample = error.read(4096).lower()
+            except OSError:
+                body_sample = b""
+            markers = (b"proxy", b"cloudflare", b"access denied", b"microsoft", b"exchange", b"outlook")
+            hints = ",".join(marker.decode() for marker in markers if marker in body_sample) or "none"
+            content_type = (error.headers.get("Content-Type", "").split(";")[0].lower()
+                            if error.headers else "")
+            kind = content_type if content_type in ("text/html", "application/json", "text/plain") else "other"
+            raise RuntimeError(f"Outlook {action} failed (HTTP {error.code}; response={kind}; hints={hints}).") from None
         except URLError as error:
             raise RuntimeError(f"Outlook {action} connection failed ({type(error.reason).__name__}).") from None
         except (TimeoutError, OSError, ValueError) as error:
