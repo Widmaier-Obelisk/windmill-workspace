@@ -14,8 +14,8 @@ from zoneinfo import ZoneInfo
 import wmill
 
 TZ = ZoneInfo("America/New_York")
-# SHA-256 of the approved dashboard endpoint. Update only when the trusted host changes.
-ENDPOINT_PIN = "81fa6ef08cd5b83c331cfa7b6ae50e9d37662087154e9c1c764c4ec9f69f65a0"
+# SHA-256 of the dedicated Docker-network endpoint. Update only with the routing configuration.
+ENDPOINT_PIN = "9ac57a9c6a113ede8cae6d7f1603c49bc6b31274c0c84415003213b9c14bf7f1"
 
 
 def fetch_day(day: date, published_url: str) -> dict:
@@ -146,3 +146,4 @@ def main():
                 "generated_at": datetime.now(timezone.utc).isoformat(), "days": days}
     status = submit_snapshot(snapshot, endpoint, token)
     return {"status": status, "days": len(days), "generated_at": snapshot["generated_at"]}
+

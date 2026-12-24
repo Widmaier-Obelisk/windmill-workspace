@@ -15,6 +15,7 @@ with patch.dict(sys.modules, {"wmill": SimpleNamespace(get_variable=lambda _: No
     spec = importlib.util.spec_from_file_location("calendar_job", SCRIPT)
     job = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(job)
+APPROVED_PIN = job.ENDPOINT_PIN
 
 
 class CalendarSenderTests(unittest.TestCase):
@@ -25,6 +26,10 @@ class CalendarSenderTests(unittest.TestCase):
         self.pin = patch.object(job, "ENDPOINT_PIN", pin)
         self.pin.start()
         self.addCleanup(self.pin.stop)
+
+    def test_configured_docker_endpoint_matches_pin(self):
+        approved = "http://personal-assistant:8765/api/calendar/snapshots"
+        self.assertEqual(APPROVED_PIN, hashlib.sha256(approved.encode()).hexdigest())
 
     def test_authenticated_post_without_redirects(self):
         opener = MagicMock()
@@ -83,3 +88,4 @@ class CalendarSenderTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
