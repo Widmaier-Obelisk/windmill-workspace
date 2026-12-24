@@ -1,1 +1,21 @@
 # py: 3.12
+anyio==4.16.0
+    # via httpx
+certifi==2026.11.20
+    # via
+    #   httpcore
+    #   httpx
+h11==0.16.0
+    # via httpcore
+httpcore==1.0.9
+    # via httpx
+httpx==0.29.0
+    # via wmill
+idna==3.22
+    # via
+    #   anyio
+    #   httpx
+typing-extensions==4.16.0
+    # via anyio
+wmill==1.918.0
+    # direct dependency
