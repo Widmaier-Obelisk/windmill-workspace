@@ -2,20 +2,20 @@
 # wmill
 
 """Windmill job: refresh the dashboard's seven-day Outlook snapshot hourly."""
+import hashlib
 import json
-import os
 import uuid
 from datetime import date, datetime, timedelta, timezone
-from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 from zoneinfo import ZoneInfo
 
 import wmill
 
 TZ = ZoneInfo("America/New_York")
-OUTPUT = Path("/data/personal-assistant/calendar.json")
+# SHA-256 of the approved dashboard endpoint. Update only when the trusted host changes.
+ENDPOINT_PIN = "81fa6ef08cd5b83c331cfa7b6ae50e9d37662087154e9c1c764c4ec9f69f65a0"
 
 
 def fetch_day(day: date, published_url: str) -> dict:
@@ -106,25 +106,43 @@ def fetch_day(day: date, published_url: str) -> dict:
         raise RuntimeError(f"Invalid calendar response for {day}.") from None
 
 
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def submit_snapshot(snapshot: dict, endpoint: str, token: str) -> str:
+    if (not isinstance(endpoint, str)
+            or hashlib.sha256(endpoint.encode()).hexdigest() != ENDPOINT_PIN):
+        raise RuntimeError("Calendar endpoint does not match the approved dashboard.")
+    if not isinstance(token, str) or not token or any(c in token for c in "\r\n"):
+        raise RuntimeError("Configure the calendar ingestion secret.")
+    request = Request(endpoint, data=json.dumps(snapshot).encode("utf-8"), method="POST",
+                      headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"})
+    try:
+        with build_opener(NoRedirect()).open(request, timeout=30) as response:
+            data = response.read(4097)
+        if len(data) > 4096:
+            raise ValueError("Response too large")
+        result = json.loads(data)
+        if not isinstance(result, dict) or result.get("status") not in ("stored", "unchanged"):
+            raise ValueError("Unexpected response")
+        return result["status"]
+    except HTTPError as error:
+        raise RuntimeError(f"Calendar ingestion failed (HTTP {error.code}).") from None
+    except (URLError, TimeoutError, OSError, ValueError):
+        raise RuntimeError("Calendar ingestion connection or response failed.") from None
+
+
 def main():
     published_url = wmill.get_variable("f/infrastructure/outlook_ics_url")
-    if not published_url:
-        raise RuntimeError("Create the secret Windmill variable f/infrastructure/outlook_ics_url.")
-    if not OUTPUT.parent.is_dir() or not os.access(OUTPUT.parent, os.W_OK):
-        raise RuntimeError("Windmill cannot write the personal-assistant data mount.")
-
+    endpoint = wmill.get_variable("f/infrastructure/personal_assistant_calendar_endpoint")
+    token = wmill.get_variable("f/infrastructure/personal_assistant_calendar_token")
+    if not published_url or not endpoint or not token:
+        raise RuntimeError("Configure the Outlook URL, calendar endpoint and token in Windmill.")
     today = datetime.now(TZ).date()
     days = [fetch_day(today + timedelta(days=offset), published_url) for offset in range(7)]
     snapshot = {"version": 1, "example": False, "timezone": str(TZ),
                 "generated_at": datetime.now(timezone.utc).isoformat(), "days": days}
-    temporary = OUTPUT.with_suffix(".json.tmp")
-    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            json.dump(snapshot, stream, indent=2)
-            stream.write("\n")
-        os.replace(temporary, OUTPUT)
-    finally:
-        if temporary.exists():
-            temporary.unlink()
-    return {"status": "refreshed", "days": len(days), "generated_at": snapshot["generated_at"]}
+    status = submit_snapshot(snapshot, endpoint, token)
+    return {"status": status, "days": len(days), "generated_at": snapshot["generated_at"]}
