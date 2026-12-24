@@ -7,6 +7,7 @@ import os
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
@@ -55,9 +56,13 @@ def fetch_day(day: date, published_url: str) -> dict:
         try:
             with urlopen(request, timeout=15) as response:
                 return json.load(response)
-        except Exception:
-            # Provider errors can include the published URL; never forward them to Windmill logs.
-            raise RuntimeError("Outlook calendar request failed.") from None
+        except HTTPError as error:
+            # Never log the URL or response body: the publication token is sensitive.
+            raise RuntimeError(f"Outlook {action} failed (HTTP {error.code}).") from None
+        except URLError as error:
+            raise RuntimeError(f"Outlook {action} connection failed ({type(error.reason).__name__}).") from None
+        except (TimeoutError, OSError, ValueError) as error:
+            raise RuntimeError(f"Outlook {action} failed ({type(error).__name__}).") from None
 
     try:
         session = call("GetAnonymousCalendarSessionData")
